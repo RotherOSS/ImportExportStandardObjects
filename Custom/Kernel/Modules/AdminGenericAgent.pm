@@ -4,7 +4,7 @@
 # Copyright (C) 2001-2020 OTRS AG, https://otrs.com/
 # Copyright (C) 2019-2026 Rother OSS GmbH, https://otobo.io/
 # --
-# $origin: otobo - 6efdc7bf2a3325277cd79a60f0f2407f8ad59e87 - Kernel/Modules/AdminGenericAgent.pm
+# $origin: otobo - 8ccb502f65f475a21657b7fed5f4f2ef799f0488 - Kernel/Modules/AdminGenericAgent.pm
 # --
 # This program is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
@@ -43,13 +43,25 @@ sub new {
     $Self->{IncludeInvalid} = $Preferences{ $Self->{PrefKeyIncludeInvalid} };
 
     # get the dynamic fields for ticket object
-    my $DynamicField = $Kernel::OM->Get('Kernel::System::DynamicField')->DynamicFieldListGet(
-        Valid      => 1,
-        ObjectType => ['Ticket'],
-    );
+    my @DynamicField = @{
+        $Kernel::OM->Get('Kernel::System::DynamicField')->DynamicFieldListGet(
+            Valid      => 1,
+            ObjectType => ['Ticket'],
+        )
+    };
 
-    # TODO Adjust GenericAgent module to handle multivalue and set fields correctly
-    $Self->{DynamicField}->@* = grep { !$_->{Config}{MultiValue} && $_->{FieldType} ne 'Set' } $DynamicField->@*;
+    # TODO Adjust GenericAgent module to handle multivalue, set and reference fields correctly
+    @DynamicField = grep { !$_->{Config}{MultiValue} && $_->{FieldType} !~ /^(Set|Lens)$/ } @DynamicField;
+
+    @DynamicField = grep {
+        my $IsReferenceField = $Kernel::OM->Get('Kernel::System::DynamicField::Backend')->HasBehavior(
+            DynamicFieldConfig => $_,
+            Behavior           => 'IsReferenceField',
+        );
+        !$IsReferenceField
+    } @DynamicField;
+
+    $Self->{DynamicField} = \@DynamicField;
 
     return $Self;
 }
@@ -1269,6 +1281,14 @@ sub _MaskUpdate {
             Behavior           => 'IsAttachment',
         );
         next DYNAMICFIELD if $IsAttachment;
+
+        # Check if field is Script type
+        #   this field is not updatable by Generic Agent
+        my $IsScriptField = $DynamicFieldBackendObject->HasBehavior(
+            DynamicFieldConfig => $DynamicFieldConfig,
+            Behavior           => 'IsScriptField',
+        );
+        next DYNAMICFIELD if $IsScriptField;
 
         my $PossibleValuesFilter;
 
